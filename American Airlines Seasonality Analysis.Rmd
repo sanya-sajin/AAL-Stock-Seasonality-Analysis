@@ -1,0 +1,132 @@
+---
+title: "American Airlines Seasonality Analysis"
+author: "Sanya Sajin"
+date: "2025-06-21"
+output:
+  word_document: default
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+This project analyses the seasonal structure in the closing prices of American Airlines Group Inc. (AAL) over the past two years. The main objective is to identify cyclical behavior by modeling the time series with a polynomial regression function, analyzing its critical points, and estimating the frequency of these turning points using Newton-Raphson.
+
+We begin by importing the required libraries and pre-made functions. 
+
+```{r Importing libraries and functions, message= FALSE, warning=FALSE}
+library(quantmod)
+library(ggplot2)
+source('mlr.R')
+source('newrap.R')
+source('my_tsma.R')
+```
+
+The getSymbols() function  retrieves daily closing prices for the 'AAL' ticker from Yahoo Finance. 
+```{r}
+getSymbols('AAL', src='yahoo', from=Sys.Date()-731, auto.assign = T)
+aal = Cl(AAL)
+plot(aal, col='darkblue')
+```
+
+This gives us daily closing prices over approximately two years. The price vector is converted into numeric format for modeling. A ggplot2 plot is used to display both the raw closing prices and the moving average:
+Close Price: captures daily market fluctuations
+Moving Average: reduces high-frequency noise to highlight underlying trends
+
+This visualization helps us assess whether the data exhibits any qualitative seasonality — that is, recurring patterns over fixed intervals.
+```{r message= FALSE, warning=FALSE}
+Y = as.numeric(aal)
+M = my_tsma(Y, 14)
+dates = index(AAL)
+Ydf = data.frame(Date = dates, Close=Y, MA= M$approx)
+ggplot(Ydf, aes(x=Date))+
+  geom_line(aes(y=Close, color= 'Close Price'))+
+  geom_line(aes(y=MA, color='Moving average'))+
+  theme_minimal()
+```
+
+This visualization helps us assess whether the data exhibits recurring patterns over fixed intervals.
+
+To model the trend, we fit a 6th-degree polynomial regression to the closing prices. A high-degree polynomial was chosen to allow for multiple inflection points, consistent with the hypothesized seasonal behavior.
+
+Before fitting, we standardized the time index:
+```{r}
+n= length(Y)
+tt = seq(1,n,1)
+ttz = (tt- mean(tt))/sd(tt)
+```
+
+Model fitting was performed using the mlr() function, which returns the estimated coefficients (bhat) and fitted values (yhat). The fitted curve was plotted against the original data, revealing visible oscillations that are suggestive of periodic behavior.
+
+```{r}
+Mp = mlr(cbind(ttz, ttz^2, ttz^3, ttz^4, ttz^5, ttz^6), Y)
+bhat = Mp$bhat
+yhat = Mp$yhat
+plot(dates, Y, pch=16, col='darkblue', cex=0.7,main = 'American Airlines: Closing Price Analysis', xlab= 'Date', ylab = 'Closing Prices')
+lines(dates, Y)
+lines(dates, yhat, col='orange', lwd=2)
+legend('topright', legend =c('Closing Prices', 'Polynomial Degree 6 Model'), col = c('darkblue', 'orange'),lty = c(1,1), cex = 0.6)
+```
+
+We then compute the first derivative of the fitted polynomial. This derivative function, denoted dpx(x), is implemented to identify local extrema (minima and maxima). To locate the roots of the derivative, we use the Newton-Raphson algorithm via newrap() with various initial guesses. Each root corresponds to an approximate turning point in the stock’s trend.
+```{r}
+dbhat = bhat[2:7]*seq(1:6) # always to degree +1 
+dpx = function(x){
+  x= (x-mean(tt))/sd(tt)
+  val = dbhat[1] + dbhat[2]*x + dbhat[3]*x^2 + dbhat[4]*x^3 + dbhat[5]*x^4 + dbhat[6]*x^5
+  
+  return(val)
+}
+
+plot(tt, Y, pch=16, col='darkblue', cex=0.7, main = 'American Airlines: Closing Price Analysis', xlab = 'Time Index', ylab = 'Closing Price' )
+lines(tt, Y)
+lines(tt, yhat, col='orange', lwd=2)
+abline(h=mean(Y), lty=3, col='red')
+legend('topright', legend =c('Closing Prices', 'Polynomial Degree 6 Model', 'Average Closing Price'), col = c('darkblue', 'orange', 'red'), lty = c(1,1,2), cex = 0.6)
+```
+
+We've identified five roots (3 minima, 2 maxima) across the domain, plotted with vertical lines- purple for minima and green for maxima.
+```{r}
+nr1 = newrap(dpx, 0)
+min1 = nr1$soln
+
+nr2 = newrap(dpx, 120)
+max1 = nr2$soln
+
+nr3 = newrap(dpx, 240)
+min2 = nr3$soln
+
+nr4 = newrap(dpx, 350)
+max2 = nr4$soln
+
+nr5 = newrap(dpx, 500)
+min3 = nr5$soln
+
+# Plot with all overlays
+plot(tt, Y, pch=16, col='darkblue', cex=0.7, main = 'American Airlines: Closing Price Analysis', xlab = 'Time Index', ylab = 'Closing Price' )
+lines(tt, Y)
+lines(tt, yhat, col='orange', lwd=2)
+abline(h = mean(Y), lty = 3, col = 'red')
+abline(v = min1, col = 'purple', lwd = 1.2)
+abline(v = max1, col = 'lightgreen', lwd = 1.2)
+abline(v = min2, col = 'purple', lwd = 1.2)
+abline(v = max2, col = 'lightgreen', lwd = 1.2)
+abline(v = min3, col = 'purple', lwd = 1.2)
+legend('topright', legend =c('Closing Prices', 'Polynomial Degree 6 Model', 'Average Closing Price', 'Min times', 'Max Times'), col = c('darkblue', 'orange', 'red', 'purple', 'lightgreen'), lty = c(1,1,2,1,1), cex = 0.5)
+
+```
+
+To estimate the seasonality frequency, we calculate the average distance (in trading days) between successive extrema:
+```{r}
+dextreme = c(min2-min1, min3-min2, max2-max1)
+dextreme
+```
+
+```{r}
+fhat = mean(dextreme) 
+fhat
+```
+
+The result, fhat, represents an empirical approximation of the seasonality — the number of days between recurrent peaks or troughs in the data.
